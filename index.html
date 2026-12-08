@@ -485,6 +485,7 @@
         const total = generatedChunks.length;
         const headerTag = `/* === [${currentFileName}] 第 ${idx}/${total} 段 (第 ${chunk.startLine}–${chunk.endLine} 行) === */\n`;
         const fullPayload = headerTag + chunk.body;
+        const outputFileName = `${idx} of ${total}_${baseName}.txt`;
 
         const lines = chunk.body.split('\n');
         const previewText = [
@@ -498,13 +499,13 @@
         card.className = 'chunk-card';
         card.innerHTML = `
           <div class="chunk-header">
-            <span class="chunk-title">第 ${idx} / ${total} 段</span>
+            <span class="chunk-title">${idx} of ${total}_${baseName}.txt</span>
             <span class="chunk-meta">第 ${chunk.startLine}–${chunk.endLine} 行 · ${chunk.lineCount} 行 · ~${chunk.tokens.toLocaleString()} tok</span>
           </div>
           <div class="preview"></div>
           <div class="chunk-actions">
             <button class="btn-copy">複製第 ${idx} 段程式碼</button>
-            <button class="btn-sec">下載 part_${idx}.txt</button>
+            <button class="btn-sec">下載 ${idx} of ${total}</button>
           </div>
         `;
 
@@ -524,7 +525,7 @@
 
         const dlBtn = card.querySelector('.btn-sec');
         dlBtn.addEventListener('click', () => {
-          downloadTextFile(`${baseName}_part_${idx}_of_${total}.txt`, fullPayload);
+          downloadTextFile(outputFileName, fullPayload);
         });
 
         chunkList.appendChild(card);
@@ -546,9 +547,8 @@
     copyPromptBtn.addEventListener('click', async () => {
       const total = generatedChunks.length;
       const promptText =
-        `這 ${total} 份附件是我同一份「${currentFileName}」依序切分的完整程式碼（第 1～${total} 段，每段皆在結構邊界切分且無截斷）。\n` +
-        `請先完整閱讀這 ${total} 段的整體架構，接著幫我修改：【在這裡填寫你要修改的功能】。\n` +
-        `注意：為了避免輸出長度截斷，請「只輸出修改後的完整函式或 CSS 區塊」，不需要輸出整份 HTML 檔案。`;
+        `這 ${total} 份附件是我同一份「${currentFileName}」依序切分的完整程式碼（第 1~${total} 段，每段皆在結構邊界切分且無截斷）。\n` +
+        `請先完整閱讀這 ${total} 段的整體架構，我們再進行後續動作。`;
       const success = await safeCopyText(promptText);
       const orig = copyPromptBtn.textContent;
       copyPromptBtn.textContent = success ? '已複製開場指令！' : '複製失敗';
@@ -566,7 +566,7 @@
         const idx = index + 1;
         const headerTag = `/* === [${currentFileName}] 第 ${idx}/${total} 段 (第 ${chunk.startLine}–${chunk.endLine} 行) === */\n`;
         setTimeout(() => {
-          downloadTextFile(`${baseName}_part_${idx}_of_${total}.txt`, headerTag + chunk.body);
+          downloadTextFile(`${idx} of ${total}_${baseName}.txt`, headerTag + chunk.body);
         }, index * 250);
       });
     });
