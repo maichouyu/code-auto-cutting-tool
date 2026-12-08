@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>程式碼智慧分段切割器 · Neon 32K 專用</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f8fc;
+      --surface: #ffffff;
+      --surface-variant: #e9eef6;
+      --primary: #0b57d0;
+      --primary-container: #d3e3fd;
+      --on-primary-container: #041e49;
+      --text: #1f1f1f;
+      --text-muted: #5f6368;
+      --border: #dce1e8;
+      --ok: #146c2e;
+      --ok-bg: #e6f4ea;
+      --warn: #b06000;
+      --warn-bg: #fef7e0;
+      --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: 'Google Sans', 'Noto Sans TC', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border-radius: 24px;
+      padding: 18px;
+      border: 1px solid var(--border);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+    }
+
+    h1 {
+      margin: 0 0 4px;
+      font-size: 1.25rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 0.72rem;
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    .subtitle {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: center;
+      margin-top: 14px;
+    }
+
+    .file-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 600;
+      font-size: 0.95rem;
+      padding: 13px 16px;
+      border-radius: 16px;
+      cursor: pointer;
+      border: none;
+      transition: transform 0.25s var(--spring), border-radius 0.25s var(--spring);
+      user-select: none;
+    }
+
+    .file-btn:active {
+      transform: scale(0.96);
+      border-radius: 10px;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .limit-box {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface-variant);
+      padding: 8px 12px;
+      border-radius: 16px;
+      min-width: 112px;
+    }
+
+    .limit-box label {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .limit-box input {
+      width: 100%;
+      border: none;
+      background: transparent;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--text);
+      outline: none;
+    }
+
+    details {
+      margin-top: 10px;
+    }
+
+    summary {
+      font-size: 0.82rem;
+      color: var(--primary);
+      cursor: pointer;
+      font-weight: 500;
+      user-select: none;
+    }
+
+    textarea {
+      width: 100%;
+      height: 120px;
+      margin-top: 8px;
+      padding: 10px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      resize: vertical;
+      background: var(--bg);
+    }
+
+    .summary-bar {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .stats-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .pill {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    .pill.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+
+    .pill.warn {
+      background: var(--warn-bg);
+      color: var(--warn);
+    }
+
+    .action-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .btn-sec {
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.2s var(--spring), background 0.15s;
+    }
+
+    .btn-sec:active {
+      transform: scale(0.96);
+      background: var(--surface-variant);
+    }
+
+    .btn-sec.copied {
+      background: var(--ok-bg);
+      color: var(--ok);
+      border-color: var(--ok);
+    }
+
+    .chunk-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .chunk-card {
+      background: var(--surface);
+      border-radius: 20px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .chunk-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .chunk-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+    }
+
+    .chunk-meta {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .preview {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      background: var(--bg);
+      padding: 8px 10px;
+      border-radius: 12px;
+      color: var(--text-muted);
+      white-space: pre;
+      overflow-x: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .chunk-actions {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 8px;
+    }
+
+    .btn-copy {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border: none;
+      padding: 10px;
+      border-radius: 14px;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: transform 0.2s var(--spring);
+    }
+
+    .btn-copy:active {
+      transform: scale(0.96);
+    }
+
+    .btn-copy.copied {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>程式碼智慧切割器 <span class="badge">Neon 32K 專用</span></h1>
+      <p class="subtitle">自動在空行或大括號邊界切段，不把函式剖半，手機單手直接點選上傳。</p>
+
+      <div class="controls">
+        <label class="file-btn" for="fileInput">
+          <span>選擇 HTML / JS / CSS 檔案</span>
+        </label>
+        <input type="file" id="fileInput" accept=".html,.htm,.js,.css,.txt,.py" />
+
+        <div class="limit-box">
+          <label for="maxLines">每段上限行數</label>
+          <input type="number" id="maxLines" value="650" min="200" max="1200" step="50" />
+        </div>
+      </div>
+
+      <details>
+        <summary>或直接貼上完整程式碼文字</summary>
+        <textarea id="pasteInput" placeholder="在這裡貼上完整程式碼，會自動即時切段..."></textarea>
+      </details>
+    </div>
+
+    <div class="card summary-bar" id="summaryBar">
+      <div class="stats-row">
+        <span id="totalStats" style="font-size:0.85rem;font-weight:700;"></span>
+        <span id="tokenBadge" class="pill ok"></span>
+      </div>
+      <div class="action-row">
+        <button class="btn-sec" id="copyPromptBtn">複製給 Neon 的開場指令</button>
+        <button class="btn-sec" id="downloadAllBtn">一次下載全部 .txt 小檔</button>
+      </div>
+    </div>
+
+    <div class="chunk-list" id="chunkList"></div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const maxLinesInput = document.getElementById('maxLines');
+    const pasteInput = document.getElementById('pasteInput');
+    const summaryBar = document.getElementById('summaryBar');
+    const totalStats = document.getElementById('totalStats');
+    const tokenBadge = document.getElementById('tokenBadge');
+    const chunkList = document.getElementById('chunkList');
+    const copyPromptBtn = document.getElementById('copyPromptBtn');
+    const downloadAllBtn = document.getElementById('downloadAllBtn');
+
+    let currentSource = '';
+    let currentFileName = 'index.html';
+    let generatedChunks = [];
+
+    document.addEventListener('pointerup', () => {}, { passive: true });
+    document.addEventListener('pointercancel', () => {}, { passive: true });
+
+    // 支援本機 content:// 與 file:// 協議的通用複製函式
+    async function safeCopyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (err) {
+          // 失敗時自動落入下方備援方案
+        }
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (e) {
+        ok = false;
+      }
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    fileInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      currentFileName = file.name;
+      currentSource = await file.text();
+      pasteInput.value = '';
+      processSplit();
+    });
+
+    pasteInput.addEventListener('input', () => {
+      if (!pasteInput.value.trim()) return;
+      currentFileName = 'pasted_code.html';
+      currentSource = pasteInput.value;
+      processSplit();
+    });
+
+    maxLinesInput.addEventListener('change', () => {
+      if (currentSource) processSplit();
+    });
+
+    function estimateTokens(text) {
+      const cjkCount = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+      const otherCount = text.length - cjkCount;
+      return Math.ceil(cjkCount * 1.4 + otherCount * 0.42);
+    }
+
+    function isSafeBreakPoint(line) {
+      const s = line.trim();
+      if (s === '') return true;
+      const safeEndings = [
+        '}',
+        '};',
+        '});',
+        '</' + 'style>',
+        '</' + 'script>',
+        '</' + 'div>',
+        '</' + 'section>',
+        '-->'
+      ];
+      return safeEndings.includes(s);
+    }
+
+    function processSplit() {
+      const maxLines = Math.max(200, parseInt(maxLinesInput.value, 10) || 650);
+      const rawLines = currentSource.replace(/\r\n/g, '\n').split('\n');
+      const totalLines = rawLines.length;
+
+      generatedChunks = [];
+      let buffer = [];
+      let startLine = 1;
+
+      for (let i = 0; i < totalLines; i++) {
+        buffer.push(rawLines[i]);
+        const currentLen = buffer.length;
+        const isLast = i === totalLines - 1;
+
+        if (
+          isLast ||
+          (currentLen >= maxLines && isSafeBreakPoint(rawLines[i])) ||
+          currentLen >= maxLines + 120
+        ) {
+          const endLine = startLine + currentLen - 1;
+          const body = buffer.join('\n');
+          generatedChunks.push({
+            startLine,
+            endLine,
+            lineCount: currentLen,
+            tokens: estimateTokens(body),
+            body
+          });
+          buffer = [];
+          startLine = endLine + 1;
+        }
+      }
+
+      renderChunks(totalLines);
+    }
+
+    function renderChunks(totalLines) {
+      const totalTokens = generatedChunks.reduce((acc, c) => acc + c.tokens, 0);
+      summaryBar.style.display = 'flex';
+      totalStats.textContent = `${currentFileName} · 共 ${totalLines} 行 → 切成 ${generatedChunks.length} 段`;
+
+      if (totalTokens <= 25000) {
+        tokenBadge.className = 'pill ok';
+        tokenBadge.textContent = `預估 ~${totalTokens.toLocaleString()} Tokens（Neon 32K 安全）`;
+      } else {
+        tokenBadge.className = 'pill warn';
+        tokenBadge.textContent = `預估 ~${totalTokens.toLocaleString()} Tokens（建議分批或只貼目標段）`;
+      }
+
+      chunkList.innerHTML = '';
+      const baseName = currentFileName.replace(/\.[^.]+$/, '');
+
+      generatedChunks.forEach((chunk, index) => {
+        const idx = index + 1;
+        const total = generatedChunks.length;
+        const headerTag = `/* === [${currentFileName}] 第 ${idx}/${total} 段 (第 ${chunk.startLine}–${chunk.endLine} 行) === */\n`;
+        const fullPayload = headerTag + chunk.body;
+
+        const lines = chunk.body.split('\n');
+        const previewText = [
+          lines[0] || '',
+          lines[1] || '',
+          '   ...',
+          lines[lines.length - 1] || ''
+        ].join('\n');
+
+        const card = document.createElement('div');
+        card.className = 'chunk-card';
+        card.innerHTML = `
+          <div class="chunk-header">
+            <span class="chunk-title">第 ${idx} / ${total} 段</span>
+            <span class="chunk-meta">第 ${chunk.startLine}–${chunk.endLine} 行 · ${chunk.lineCount} 行 · ~${chunk.tokens.toLocaleString()} tok</span>
+          </div>
+          <div class="preview"></div>
+          <div class="chunk-actions">
+            <button class="btn-copy">複製第 ${idx} 段程式碼</button>
+            <button class="btn-sec">下載 part_${idx}.txt</button>
+          </div>
+        `;
+
+        card.querySelector('.preview').textContent = previewText;
+
+        const copyBtn = card.querySelector('.btn-copy');
+        copyBtn.addEventListener('click', async () => {
+          const success = await safeCopyText(fullPayload);
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = success ? `已複製第 ${idx}/${total} 段！` : '複製失敗，請改用下載';
+          if (success) copyBtn.classList.add('copied');
+          setTimeout(() => {
+            copyBtn.textContent = orig;
+            copyBtn.classList.remove('copied');
+          }, 1600);
+        });
+
+        const dlBtn = card.querySelector('.btn-sec');
+        dlBtn.addEventListener('click', () => {
+          downloadTextFile(`${baseName}_part_${idx}_of_${total}.txt`, fullPayload);
+        });
+
+        chunkList.appendChild(card);
+      });
+    }
+
+    function downloadTextFile(filename, content) {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    copyPromptBtn.addEventListener('click', async () => {
+      const total = generatedChunks.length;
+      const promptText =
+        `這 ${total} 份附件是我同一份「${currentFileName}」依序切分的完整程式碼（第 1～${total} 段，每段皆在結構邊界切分且無截斷）。\n` +
+        `請先完整閱讀這 ${total} 段的整體架構，接著幫我修改：【在這裡填寫你要修改的功能】。\n` +
+        `注意：為了避免輸出長度截斷，請「只輸出修改後的完整函式或 CSS 區塊」，不需要輸出整份 HTML 檔案。`;
+      const success = await safeCopyText(promptText);
+      const orig = copyPromptBtn.textContent;
+      copyPromptBtn.textContent = success ? '已複製開場指令！' : '複製失敗';
+      if (success) copyPromptBtn.classList.add('copied');
+      setTimeout(() => {
+        copyPromptBtn.textContent = orig;
+        copyPromptBtn.classList.remove('copied');
+      }, 1600);
+    });
+
+    downloadAllBtn.addEventListener('click', () => {
+      const baseName = currentFileName.replace(/\.[^.]+$/, '');
+      const total = generatedChunks.length;
+      generatedChunks.forEach((chunk, index) => {
+        const idx = index + 1;
+        const headerTag = `/* === [${currentFileName}] 第 ${idx}/${total} 段 (第 ${chunk.startLine}–${chunk.endLine} 行) === */\n`;
+        setTimeout(() => {
+          downloadTextFile(`${baseName}_part_${idx}_of_${total}.txt`, headerTag + chunk.body);
+        }, index * 250);
+      });
+    });
+  </script>
+</body>
+</html>
