@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>程式碼智慧分段切割器 · Education Fundamentals 32K 專用</title>
+  <title>程式碼整檔分割器 · 32K 專用極簡版</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
@@ -98,7 +98,7 @@
       color: #fff;
       font-weight: 600;
       font-size: 0.95rem;
-      padding: 13px 16px;
+      padding: 14px 16px;
       border-radius: 16px;
       cursor: pointer;
       border: none;
@@ -113,62 +113,6 @@
 
     input[type="file"] {
       display: none;
-    }
-
-    .preset-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
-    .preset-chip {
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text-muted);
-      font-family: inherit;
-      font-size: 0.75rem;
-      font-weight: 600;
-      padding: 5px 11px;
-      border-radius: 999px;
-      cursor: pointer;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-
-    .preset-chip.active {
-      background: var(--primary-container);
-      color: var(--on-primary-container);
-      border-color: var(--primary-container);
-    }
-
-    .limits-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-
-    .limit-box {
-      display: flex;
-      flex-direction: column;
-      background: var(--surface-variant);
-      padding: 8px 12px;
-      border-radius: 16px;
-    }
-
-    .limit-box label {
-      font-size: 0.72rem;
-      color: var(--text-muted);
-      font-weight: 500;
-    }
-
-    .limit-box input {
-      width: 100%;
-      border: none;
-      background: transparent;
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 1rem;
-      font-weight: 700;
-      color: var(--text);
-      outline: none;
     }
 
     details {
@@ -445,31 +389,14 @@
 <body>
   <div class="container">
     <div class="card">
-      <h1>程式碼智慧切割器 <span class="badge">Education 32K 逐檔上傳專用</span></h1>
-      <p class="subtitle">優先在頂層語法邊界切段不剖半函式或跨行字串，自動記憶容量偏好，並即時估算 32K 總脈絡餘裕。</p>
+      <h1>程式碼整檔分割器 <span class="badge">32K Education Fundamentals 整檔分割專用</span></h1>
+      <p class="subtitle">選檔即自動以最少段數切分，優先在頂層語法邊界斷開、不剖半函式或跨行字串。</p>
 
       <div class="controls">
         <label class="file-btn" for="fileInput">
           <span>選擇 HTML / JS / CSS / PY 檔案</span>
         </label>
         <input type="file" id="fileInput" accept=".html,.htm,.js,.jsx,.ts,.tsx,.css,.scss,.json,.py,.txt,.md,.vue,.svelte,.xml,.yaml,.yml,.sh" />
-
-        <div class="preset-row" id="presetRow">
-          <button type="button" class="preset-chip active" data-chars="25000" data-tokens="11000">高容量少檔（25K 字 / 11K tok）</button>
-          <button type="button" class="preset-chip" data-chars="15000" data-tokens="6500">標準平衡（15K 字 / 6.5K tok）</button>
-          <button type="button" class="preset-chip" data-chars="8000" data-tokens="3500">精細切段（8K 字 / 3.5K tok）</button>
-        </div>
-
-        <div class="limits-grid">
-          <div class="limit-box">
-            <label for="maxChars">單檔上限字元數</label>
-            <input type="number" id="maxChars" value="25000" min="3000" max="60000" step="2500" />
-          </div>
-          <div class="limit-box">
-            <label for="maxTokens">單檔上限 Tokens</label>
-            <input type="number" id="maxTokens" value="11000" min="1500" max="24000" step="1000" />
-          </div>
-        </div>
       </div>
 
       <details>
@@ -482,7 +409,7 @@
       <div class="stats-row">
         <span id="totalStats" style="font-size:0.85rem;font-weight:700;"></span>
         <div class="pill-group">
-          <span id="progressBadge" class="pill progress">進度 0 / 0</span>
+          <span id="progressBadge" class="pill progress">已處理 0 / 0</span>
           <span id="tokenBadge" class="pill ok"></span>
         </div>
       </div>
@@ -508,9 +435,6 @@
 
   <script>
     const fileInput = document.getElementById('fileInput');
-    const maxCharsInput = document.getElementById('maxChars');
-    const maxTokensInput = document.getElementById('maxTokens');
-    const presetRow = document.getElementById('presetRow');
     const pasteInput = document.getElementById('pasteInput');
     const summaryBar = document.getElementById('summaryBar');
     const totalStats = document.getElementById('totalStats');
@@ -525,8 +449,11 @@
     const downloadAllBtn = document.getElementById('downloadAllBtn');
     const downloadZipBtn = document.getElementById('downloadZipBtn');
 
+    // 固定採用高容量少檔上限，確保整檔上傳段數最少
+    const MAX_CHARS = 25000;
+    const MAX_TOKENS = 11000;
     const CONTEXT_LIMIT = 32000;
-    const STORAGE_KEY = 'code_splitter_limits_v1';
+
     let currentSource = '';
     let currentFileName = 'index.html';
     let lastTotalLines = 0;
@@ -536,46 +463,6 @@
 
     document.addEventListener('pointerup', () => {}, { passive: true });
     document.addEventListener('pointercancel', () => {}, { passive: true });
-
-    function clearPresetHighlight() {
-      presetRow.querySelectorAll('.preset-chip').forEach((el) => {
-        const match =
-          el.dataset.chars === String(maxCharsInput.value) &&
-          el.dataset.tokens === String(maxTokensInput.value);
-        el.classList.toggle('active', match);
-      });
-    }
-
-    function loadSavedLimits() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        const chars = parseInt(parsed.chars, 10);
-        const tokens = parseInt(parsed.tokens, 10);
-        if (Number.isFinite(chars) && chars >= 3000 && chars <= 60000) {
-          maxCharsInput.value = chars;
-        }
-        if (Number.isFinite(tokens) && tokens >= 1500 && tokens <= 24000) {
-          maxTokensInput.value = tokens;
-        }
-        clearPresetHighlight();
-      } catch (e) {}
-    }
-
-    function saveLimits() {
-      try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            chars: parseInt(maxCharsInput.value, 10) || 25000,
-            tokens: parseInt(maxTokensInput.value, 10) || 11000
-          })
-        );
-      } catch (e) {}
-    }
-
-    loadSavedLimits();
 
     // 允許重複上傳同名檔案
     fileInput.addEventListener('click', (e) => {
@@ -607,30 +494,6 @@
         currentSource = pasteInput.value;
         processSplit();
       }, 250);
-    });
-
-    // 預設容量快速切換
-    presetRow.addEventListener('click', (e) => {
-      const chip = e.target.closest('.preset-chip');
-      if (!chip) return;
-      presetRow.querySelectorAll('.preset-chip').forEach((el) => el.classList.remove('active'));
-      chip.classList.add('active');
-      maxCharsInput.value = chip.dataset.chars;
-      maxTokensInput.value = chip.dataset.tokens;
-      saveLimits();
-      if (currentSource) processSplit();
-    });
-
-    maxCharsInput.addEventListener('change', () => {
-      clearPresetHighlight();
-      saveLimits();
-      if (currentSource) processSplit();
-    });
-
-    maxTokensInput.addEventListener('change', () => {
-      clearPresetHighlight();
-      saveLimits();
-      if (currentSource) processSplit();
     });
 
     // 支援本機 content:// 與 file:// 協議的通用複製函式
@@ -802,7 +665,6 @@
       return unsafeAfter;
     }
 
-    // 避免出現連續字面閉合標籤影響 HTML 解析器
     const SAFE_ENDINGS = new Set([
       '}',
       '};',
@@ -853,12 +715,10 @@
     }
 
     function processSplit() {
-      const maxChars = Math.max(3000, parseInt(maxCharsInput.value, 10) || 25000);
-      const maxTokens = Math.max(1500, parseInt(maxTokensInput.value, 10) || 11000);
-      const hardCharLimit = Math.ceil(maxChars * 1.18);
-      const hardTokenLimit = Math.ceil(maxTokens * 1.18);
-      const emergencyCharLimit = Math.ceil(maxChars * 1.45);
-      const emergencyTokenLimit = Math.ceil(maxTokens * 1.45);
+      const hardCharLimit = Math.ceil(MAX_CHARS * 1.18);
+      const hardTokenLimit = Math.ceil(MAX_TOKENS * 1.18);
+      const emergencyCharLimit = Math.ceil(MAX_CHARS * 1.45);
+      const emergencyTokenLimit = Math.ceil(MAX_TOKENS * 1.45);
 
       const ext = (currentFileName.split('.').pop() || '').toLowerCase();
       const rawLines = currentSource.replace(/\r\n/g, '\n').split('\n');
@@ -890,7 +750,7 @@
             break;
           }
 
-          const reachedSoftLimit = currentChars >= maxChars || currentTokens >= maxTokens;
+          const reachedSoftLimit = currentChars >= MAX_CHARS || currentTokens >= MAX_TOKENS;
           const reachedHardLimit = currentChars >= hardCharLimit || currentTokens >= hardTokenLimit;
           const reachedEmergencyLimit =
             currentChars >= emergencyCharLimit || currentTokens >= emergencyTokenLimit;
@@ -986,12 +846,12 @@
         tokenBadge.className = 'pill warn';
         tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（偏緊）`;
         budgetFill.className = 'budget-fill warn';
-        budgetNote.textContent = `全部上傳後只剩約 ${remainingTokens.toLocaleString()} Tokens 給回覆，建議每輪簡短確認，或僅挑相關段落上傳。`;
+        budgetNote.textContent = `全部上傳後只剩約 ${remainingTokens.toLocaleString()} Tokens 給回覆，建議每輪簡短確認。`;
       } else {
         tokenBadge.className = 'pill danger';
         tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（超載）`;
         budgetFill.className = 'budget-fill danger';
-        budgetNote.textContent = `總量已逼近或超過 32K 視窗上限，請勿在同一個對話全餵完，建議只上傳目標功能相關的分段檔。`;
+        budgetNote.textContent = `總量已逼近或超過 32K 視窗上限，同一個對話全餵完可能會截斷早期內容。`;
       }
 
       chunkList.innerHTML = '';
@@ -1272,3 +1132,4 @@
   </script>
 </body>
 </html>
+2
