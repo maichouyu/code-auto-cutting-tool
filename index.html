@@ -20,10 +20,6 @@
       --border: #dce1e8;
       --ok: #146c2e;
       --ok-bg: #e6f4ea;
-      --warn: #b06000;
-      --warn-bg: #fef7e0;
-      --danger: #b3261e;
-      --danger-bg: #fce8e6;
       --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
@@ -174,16 +170,6 @@
       color: var(--ok);
     }
 
-    .pill.warn {
-      background: var(--warn-bg);
-      color: var(--warn);
-    }
-
-    .pill.danger {
-      background: var(--danger-bg);
-      color: var(--danger);
-    }
-
     .pill.progress {
       background: var(--surface-variant);
       color: var(--text-muted);
@@ -192,41 +178,6 @@
     .pill.progress.done {
       background: var(--ok-bg);
       color: var(--ok);
-    }
-
-    .budget-wrap {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .budget-bar {
-      width: 100%;
-      height: 7px;
-      background: var(--surface-variant);
-      border-radius: 999px;
-      overflow: hidden;
-    }
-
-    .budget-fill {
-      height: 100%;
-      width: 0%;
-      background: var(--ok);
-      border-radius: 999px;
-      transition: width 0.25s ease, background 0.2s;
-    }
-
-    .budget-fill.warn {
-      background: var(--warn);
-    }
-
-    .budget-fill.danger {
-      background: var(--danger);
-    }
-
-    .budget-note {
-      font-size: 0.74rem;
-      color: var(--text-muted);
     }
 
     .action-row {
@@ -389,7 +340,7 @@
 <body>
   <div class="container">
     <div class="card">
-      <h1>程式碼整檔分割器<span class="badge">32K Gemini Education Fundamentals 整檔分割專用</span></h1>
+      <h1>程式碼整檔分割器<span class="badge">單檔上限 29K Tokens 整檔分割專用</span></h1>
       <p class="subtitle">選檔即自動以最少段數切分，優先在頂層語法邊界斷開、不剖半函式或跨行字串。</p>
 
       <div class="controls">
@@ -414,13 +365,6 @@
         </div>
       </div>
 
-      <div class="budget-wrap">
-        <div class="budget-bar">
-          <div class="budget-fill" id="budgetFill"></div>
-        </div>
-        <div class="budget-note" id="budgetNote"></div>
-      </div>
-
       <div class="action-row" id="actionRow">
         <button class="btn-sec" id="copyPromptBtn">複製「逐檔上傳」開場指令</button>
         <button class="btn-sec" id="downloadAllBtn">一次下載全部 .txt 小檔</button>
@@ -440,8 +384,6 @@
     const totalStats = document.getElementById('totalStats');
     const progressBadge = document.getElementById('progressBadge');
     const tokenBadge = document.getElementById('tokenBadge');
-    const budgetFill = document.getElementById('budgetFill');
-    const budgetNote = document.getElementById('budgetNote');
     const actionRow = document.getElementById('actionRow');
     const actionRowSub = document.getElementById('actionRowSub');
     const chunkList = document.getElementById('chunkList');
@@ -449,10 +391,10 @@
     const downloadAllBtn = document.getElementById('downloadAllBtn');
     const downloadZipBtn = document.getElementById('downloadZipBtn');
 
-    // 固定採用高容量少檔上限，確保整檔上傳段數最少
-    const MAX_CHARS = 25000;
-    const MAX_TOKENS = 11000;
-    const CONTEXT_LIMIT = 32000;
+    // 單檔純看 Token 上限（29K 軟上限，最高容許至 31.5K 安全邊界，不限制行數）
+    const MAX_TOKENS = 29000;
+    const HARD_TOKEN_LIMIT = 31000;
+    const EMERGENCY_TOKEN_LIMIT = 31800;
 
     let currentSource = '';
     let currentFileName = 'index.html';
@@ -715,11 +657,6 @@
     }
 
     function processSplit() {
-      const hardCharLimit = Math.ceil(MAX_CHARS * 1.18);
-      const hardTokenLimit = Math.ceil(MAX_TOKENS * 1.18);
-      const emergencyCharLimit = Math.ceil(MAX_CHARS * 1.45);
-      const emergencyTokenLimit = Math.ceil(MAX_TOKENS * 1.45);
-
       const ext = (currentFileName.split('.').pop() || '').toLowerCase();
       const rawLines = currentSource.replace(/\r\n/g, '\n').split('\n');
       const totalLines = rawLines.length;
@@ -732,7 +669,6 @@
       let i = 0;
       while (i < totalLines) {
         const startIdx = i;
-        let currentChars = 0;
         let currentTokens = 0;
         let cutIdx = -1;
         let bestFallbackIdx = -1;
@@ -741,7 +677,6 @@
         while (i < totalLines) {
           const line = rawLines[i];
           const nextLine = i + 1 < totalLines ? rawLines[i + 1] : '';
-          currentChars += line.length + 1;
           currentTokens += estimateTokens(line) + 1;
           const isLast = i === totalLines - 1;
 
@@ -750,10 +685,9 @@
             break;
           }
 
-          const reachedSoftLimit = currentChars >= MAX_CHARS || currentTokens >= MAX_TOKENS;
-          const reachedHardLimit = currentChars >= hardCharLimit || currentTokens >= hardTokenLimit;
-          const reachedEmergencyLimit =
-            currentChars >= emergencyCharLimit || currentTokens >= emergencyTokenLimit;
+          const reachedSoftLimit = currentTokens >= MAX_TOKENS;
+          const reachedHardLimit = currentTokens >= HARD_TOKEN_LIMIT;
+          const reachedEmergencyLimit = currentTokens >= EMERGENCY_TOKEN_LIMIT;
           const isSafeState = !unsafeAfter[i];
 
           if (reachedSoftLimit && isSafeState) {
@@ -813,14 +747,17 @@
       const totalTokens = generatedChunks.reduce((acc, c) => acc + c.tokens, 0);
       const total = generatedChunks.length;
       const isSingle = total === 1;
-      const remainingTokens = CONTEXT_LIMIT - totalTokens;
-      const ratioPct = Math.min(100, Math.round((totalTokens / CONTEXT_LIMIT) * 100));
 
       summaryBar.style.display = 'flex';
       totalStats.textContent = isSingle
         ? `${currentFileName} · ${totalLines.toLocaleString()} 行 · ${totalChars.toLocaleString()} 字元 → 無需切段（單檔完整）`
         : `${currentFileName} · ${totalLines.toLocaleString()} 行 · ${totalChars.toLocaleString()} 字元 → ${total} 檔`;
       updateProgressBadge();
+
+      tokenBadge.className = 'pill ok';
+      tokenBadge.textContent = isSingle
+        ? `約 ${totalTokens.toLocaleString()} tok（單檔上限 29K）`
+        : `共約 ${totalTokens.toLocaleString()} tok（單檔上限 29K）`;
 
       if (isSingle) {
         actionRow.classList.add('single-mode');
@@ -832,26 +769,6 @@
         downloadAllBtn.style.display = '';
         actionRowSub.style.display = 'flex';
         copyPromptBtn.textContent = '複製「逐檔上傳」開場指令';
-      }
-
-      budgetFill.style.width = `${ratioPct}%`;
-      if (totalTokens <= 24000) {
-        tokenBadge.className = 'pill ok';
-        tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（安全）`;
-        budgetFill.className = 'budget-fill';
-        budgetNote.textContent = isSingle
-          ? `檔案無需切段即可單次完整上傳，預估仍保留約 ${remainingTokens.toLocaleString()} Tokens 給提問與 AI 回覆。`
-          : `全部逐檔上傳後，預估仍保留約 ${remainingTokens.toLocaleString()} Tokens 給提問與 AI 回覆。`;
-      } else if (totalTokens <= 29000) {
-        tokenBadge.className = 'pill warn';
-        tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（偏緊）`;
-        budgetFill.className = 'budget-fill warn';
-        budgetNote.textContent = `全部上傳後只剩約 ${remainingTokens.toLocaleString()} Tokens 給回覆，建議每輪簡短確認。`;
-      } else {
-        tokenBadge.className = 'pill danger';
-        tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（超載）`;
-        budgetFill.className = 'budget-fill danger';
-        budgetNote.textContent = `總量已逼近或超過 32K 視窗上限，同一個對話全餵完可能會截斷早期內容。`;
       }
 
       chunkList.innerHTML = '';
