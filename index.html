@@ -291,6 +291,10 @@
       gap: 8px;
     }
 
+    .action-row.single-mode {
+      grid-template-columns: 1fr;
+    }
+
     .action-row-sub {
       display: flex;
       justify-content: flex-end;
@@ -442,7 +446,7 @@
   <div class="container">
     <div class="card">
       <h1>程式碼智慧切割器 <span class="badge">Education 32K 逐檔上傳專用</span></h1>
-      <p class="subtitle">提高單檔字元上限以減少上傳輪次，優先在頂層邊界切段不剖半函式，並即時估算 32K 總脈絡餘裕。</p>
+      <p class="subtitle">優先在頂層語法邊界切段不剖半函式或跨行字串，自動記憶容量偏好，並即時估算 32K 總脈絡餘裕。</p>
 
       <div class="controls">
         <label class="file-btn" for="fileInput">
@@ -490,11 +494,11 @@
         <div class="budget-note" id="budgetNote"></div>
       </div>
 
-      <div class="action-row">
+      <div class="action-row" id="actionRow">
         <button class="btn-sec" id="copyPromptBtn">複製「逐檔上傳」開場指令</button>
         <button class="btn-sec" id="downloadAllBtn">一次下載全部 .txt 小檔</button>
       </div>
-      <div class="action-row-sub">
+      <div class="action-row-sub" id="actionRowSub">
         <button class="btn-link" id="downloadZipBtn">瀏覽器擋批次下載？改打包成 .zip</button>
       </div>
     </div>
@@ -514,20 +518,64 @@
     const tokenBadge = document.getElementById('tokenBadge');
     const budgetFill = document.getElementById('budgetFill');
     const budgetNote = document.getElementById('budgetNote');
+    const actionRow = document.getElementById('actionRow');
+    const actionRowSub = document.getElementById('actionRowSub');
     const chunkList = document.getElementById('chunkList');
     const copyPromptBtn = document.getElementById('copyPromptBtn');
     const downloadAllBtn = document.getElementById('downloadAllBtn');
     const downloadZipBtn = document.getElementById('downloadZipBtn');
 
     const CONTEXT_LIMIT = 32000;
+    const STORAGE_KEY = 'code_splitter_limits_v1';
     let currentSource = '';
     let currentFileName = 'index.html';
+    let lastTotalLines = 0;
     let generatedChunks = [];
     let doneIndices = new Set();
     let pasteDebounceTimer = null;
 
     document.addEventListener('pointerup', () => {}, { passive: true });
     document.addEventListener('pointercancel', () => {}, { passive: true });
+
+    function clearPresetHighlight() {
+      presetRow.querySelectorAll('.preset-chip').forEach((el) => {
+        const match =
+          el.dataset.chars === String(maxCharsInput.value) &&
+          el.dataset.tokens === String(maxTokensInput.value);
+        el.classList.toggle('active', match);
+      });
+    }
+
+    function loadSavedLimits() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        const chars = parseInt(parsed.chars, 10);
+        const tokens = parseInt(parsed.tokens, 10);
+        if (Number.isFinite(chars) && chars >= 3000 && chars <= 60000) {
+          maxCharsInput.value = chars;
+        }
+        if (Number.isFinite(tokens) && tokens >= 1500 && tokens <= 24000) {
+          maxTokensInput.value = tokens;
+        }
+        clearPresetHighlight();
+      } catch (e) {}
+    }
+
+    function saveLimits() {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            chars: parseInt(maxCharsInput.value, 10) || 25000,
+            tokens: parseInt(maxTokensInput.value, 10) || 11000
+          })
+        );
+      } catch (e) {}
+    }
+
+    loadSavedLimits();
 
     // 允許重複上傳同名檔案
     fileInput.addEventListener('click', (e) => {
@@ -569,25 +617,19 @@
       chip.classList.add('active');
       maxCharsInput.value = chip.dataset.chars;
       maxTokensInput.value = chip.dataset.tokens;
+      saveLimits();
       if (currentSource) processSplit();
     });
 
-    function clearPresetHighlight() {
-      presetRow.querySelectorAll('.preset-chip').forEach((el) => {
-        const match =
-          el.dataset.chars === String(maxCharsInput.value) &&
-          el.dataset.tokens === String(maxTokensInput.value);
-        el.classList.toggle('active', match);
-      });
-    }
-
     maxCharsInput.addEventListener('change', () => {
       clearPresetHighlight();
+      saveLimits();
       if (currentSource) processSplit();
     });
 
     maxTokensInput.addEventListener('change', () => {
       clearPresetHighlight();
+      saveLimits();
       if (currentSource) processSplit();
     });
 
@@ -637,25 +679,147 @@
       return level;
     }
 
-    // 拆開斜線避免 HTML 解析器誤判提早閉合 script 標籤
+    // 追蹤每一行結束時是否仍處於多行反引號字串或區塊註解中，避免在中間誤切
+    function computeLineStates(rawLines, ext) {
+      const isPy = ['py', 'pyw'].includes(ext);
+      const isMarkup = ['html', 'htm', 'xml', 'svg', 'vue', 'svelte', 'md'].includes(ext);
+      const unsafeAfter = new Array(rawLines.length).fill(false);
+
+      let inBlockComment = false;
+      let inHtmlComment = false;
+      let inTemplate = false;
+      let pyTriple = null;
+
+      for (let idx = 0; idx < rawLines.length; idx++) {
+        const line = rawLines[idx];
+        let inSingle = false;
+        let inDouble = false;
+
+        for (let j = 0; j < line.length; j++) {
+          const ch = line[j];
+          const next = line[j + 1] || '';
+          const next2 = line[j + 2] || '';
+
+          if (inHtmlComment) {
+            if (ch === '-' && next === '-' && next2 === '>') {
+              inHtmlComment = false;
+              j += 2;
+            }
+            continue;
+          }
+
+          if (inBlockComment) {
+            if (ch === '*' && next === '/') {
+              inBlockComment = false;
+              j += 1;
+            }
+            continue;
+          }
+
+          if (pyTriple) {
+            if (ch === '\\') {
+              j += 1;
+              continue;
+            }
+            if (line.slice(j, j + 3) === pyTriple) {
+              pyTriple = null;
+              j += 2;
+            }
+            continue;
+          }
+
+          if (inTemplate) {
+            if (ch === '\\') {
+              j += 1;
+              continue;
+            }
+            if (ch === '`') {
+              inTemplate = false;
+            }
+            continue;
+          }
+
+          if (inSingle) {
+            if (ch === '\\') {
+              j += 1;
+              continue;
+            }
+            if (ch === "'") {
+              inSingle = false;
+            }
+            continue;
+          }
+
+          if (inDouble) {
+            if (ch === '\\') {
+              j += 1;
+              continue;
+            }
+            if (ch === '"') {
+              inDouble = false;
+            }
+            continue;
+          }
+
+          if (isPy) {
+            if (ch === '#') break;
+            const tri = line.slice(j, j + 3);
+            if (tri === '"""' || tri === "'''") {
+              pyTriple = tri;
+              j += 2;
+              continue;
+            }
+          } else {
+            if (isMarkup && line.slice(j, j + 4) === '<!--') {
+              inHtmlComment = true;
+              j += 3;
+              continue;
+            }
+            if (!isMarkup && ch === '/' && next === '/') {
+              break;
+            }
+            if (ch === '/' && next === '*') {
+              inBlockComment = true;
+              j += 1;
+              continue;
+            }
+            if (ch === '`') {
+              inTemplate = true;
+              continue;
+            }
+          }
+
+          if (ch === "'") {
+            inSingle = true;
+          } else if (ch === '"') {
+            inDouble = true;
+          }
+        }
+
+        unsafeAfter[idx] = inBlockComment || inHtmlComment || inTemplate || pyTriple !== null;
+      }
+
+      return unsafeAfter;
+    }
+
+    // 避免出現連續字面閉合標籤影響 HTML 解析器
     const SAFE_ENDINGS = new Set([
       '}',
       '};',
       '});',
-      '</' + 'style>',
-      '</' + 'script>',
-      '</' + 'div>',
-      '</' + 'section>',
-      '</' + 'main>',
-      '</' + 'article>',
       '-->'
     ]);
+    const TOP_LEVEL_CLOSING_TAG_RE = new RegExp('^<\\/[a-zA-Z][a-zA-Z0-9-]*>$');
+
+    function isSafeClosingLine(trimmed) {
+      return SAFE_ENDINGS.has(trimmed) || TOP_LEVEL_CLOSING_TAG_RE.test(trimmed);
+    }
 
     function isTopLevelBreak(line, nextLine = '') {
       const s = line.trim();
       if (s === '') return true;
       const indent = getIndentLevel(line);
-      if (indent === 0 && SAFE_ENDINGS.has(s)) return true;
+      if (indent === 0 && isSafeClosingLine(s)) return true;
 
       const nextTrim = nextLine.trim();
       if (
@@ -670,12 +834,15 @@
 
     function isSecondaryBreak(line) {
       const s = line.trim();
-      return s === '' || SAFE_ENDINGS.has(s);
+      return s === '' || isSafeClosingLine(s);
     }
 
     function buildHeaderTag(fileName, idx, total, startLine, endLine) {
       const ext = (fileName.split('.').pop() || '').toLowerCase();
-      const label = `=== [${fileName}] 第 ${idx}/${total} 段 (第 ${startLine}–${endLine} 行) ===`;
+      const label =
+        total === 1
+          ? `=== [${fileName}] 完整檔案 (共 ${endLine} 行) ===`
+          : `=== [${fileName}] 第 ${idx}/${total} 段 (第 ${startLine}–${endLine} 行) ===`;
       if (['py', 'sh', 'yaml', 'yml'].includes(ext)) {
         return `# ${label}\n`;
       }
@@ -690,9 +857,14 @@
       const maxTokens = Math.max(1500, parseInt(maxTokensInput.value, 10) || 11000);
       const hardCharLimit = Math.ceil(maxChars * 1.18);
       const hardTokenLimit = Math.ceil(maxTokens * 1.18);
+      const emergencyCharLimit = Math.ceil(maxChars * 1.45);
+      const emergencyTokenLimit = Math.ceil(maxTokens * 1.45);
 
+      const ext = (currentFileName.split('.').pop() || '').toLowerCase();
       const rawLines = currentSource.replace(/\r\n/g, '\n').split('\n');
       const totalLines = rawLines.length;
+      lastTotalLines = totalLines;
+      const unsafeAfter = computeLineStates(rawLines, ext);
 
       generatedChunks = [];
       doneIndices.clear();
@@ -720,8 +892,11 @@
 
           const reachedSoftLimit = currentChars >= maxChars || currentTokens >= maxTokens;
           const reachedHardLimit = currentChars >= hardCharLimit || currentTokens >= hardTokenLimit;
+          const reachedEmergencyLimit =
+            currentChars >= emergencyCharLimit || currentTokens >= emergencyTokenLimit;
+          const isSafeState = !unsafeAfter[i];
 
-          if (reachedSoftLimit) {
+          if (reachedSoftLimit && isSafeState) {
             if (isTopLevelBreak(line, nextLine)) {
               cutIdx = i;
               break;
@@ -736,8 +911,14 @@
           }
 
           if (reachedHardLimit) {
-            cutIdx = bestFallbackIdx >= startIdx ? bestFallbackIdx : i;
-            break;
+            if (bestFallbackIdx >= startIdx) {
+              cutIdx = bestFallbackIdx;
+              break;
+            }
+            if (isSafeState || reachedEmergencyLimit) {
+              cutIdx = i;
+              break;
+            }
           }
 
           i++;
@@ -771,19 +952,36 @@
       const totalChars = generatedChunks.reduce((acc, c) => acc + c.charCount, 0);
       const totalTokens = generatedChunks.reduce((acc, c) => acc + c.tokens, 0);
       const total = generatedChunks.length;
+      const isSingle = total === 1;
       const remainingTokens = CONTEXT_LIMIT - totalTokens;
       const ratioPct = Math.min(100, Math.round((totalTokens / CONTEXT_LIMIT) * 100));
 
       summaryBar.style.display = 'flex';
-      totalStats.textContent = `${currentFileName} · ${totalLines.toLocaleString()} 行 · ${totalChars.toLocaleString()} 字元 → ${total} 檔`;
+      totalStats.textContent = isSingle
+        ? `${currentFileName} · ${totalLines.toLocaleString()} 行 · ${totalChars.toLocaleString()} 字元 → 無需切段（單檔完整）`
+        : `${currentFileName} · ${totalLines.toLocaleString()} 行 · ${totalChars.toLocaleString()} 字元 → ${total} 檔`;
       updateProgressBadge();
+
+      if (isSingle) {
+        actionRow.classList.add('single-mode');
+        downloadAllBtn.style.display = 'none';
+        actionRowSub.style.display = 'none';
+        copyPromptBtn.textContent = '複製「單檔上傳」提問指令';
+      } else {
+        actionRow.classList.remove('single-mode');
+        downloadAllBtn.style.display = '';
+        actionRowSub.style.display = 'flex';
+        copyPromptBtn.textContent = '複製「逐檔上傳」開場指令';
+      }
 
       budgetFill.style.width = `${ratioPct}%`;
       if (totalTokens <= 24000) {
         tokenBadge.className = 'pill ok';
         tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（安全）`;
         budgetFill.className = 'budget-fill';
-        budgetNote.textContent = `全部逐檔上傳後，預估仍保留約 ${remainingTokens.toLocaleString()} Tokens 給提問與 AI 回覆。`;
+        budgetNote.textContent = isSingle
+          ? `檔案無需切段即可單次完整上傳，預估仍保留約 ${remainingTokens.toLocaleString()} Tokens 給提問與 AI 回覆。`
+          : `全部逐檔上傳後，預估仍保留約 ${remainingTokens.toLocaleString()} Tokens 給提問與 AI 回覆。`;
       } else if (totalTokens <= 29000) {
         tokenBadge.className = 'pill warn';
         tokenBadge.textContent = `~${totalTokens.toLocaleString()} / 32K tok（偏緊）`;
@@ -803,7 +1001,7 @@
         const idx = index + 1;
         const headerTag = buildHeaderTag(currentFileName, idx, total, chunk.startLine, chunk.endLine);
         const fullPayload = headerTag + chunk.body;
-        const outputFileName = `${idx} of ${total}_${baseName}.txt`;
+        const outputFileName = isSingle ? `${baseName}_full.txt` : `${idx} of ${total}_${baseName}.txt`;
 
         const lines = chunk.body.split('\n');
         const previewText = [
@@ -853,13 +1051,16 @@
         const actionsEl = document.createElement('div');
         actionsEl.className = 'chunk-actions';
 
+        const dlDefaultLabel = isSingle ? '下載完整檔 (.txt)' : `下載第 ${idx}/${total} 檔 (.txt)`;
+        const dlDoneLabel = isSingle ? '已下載完整檔！' : `已下載第 ${idx}/${total} 檔！`;
+
         const dlBtn = document.createElement('button');
         dlBtn.className = 'btn-copy';
-        dlBtn.textContent = `下載第 ${idx}/${total} 檔 (.txt)`;
+        dlBtn.textContent = dlDefaultLabel;
 
         const copyBtn = document.createElement('button');
         copyBtn.className = 'btn-sec';
-        copyBtn.textContent = `複製文字`;
+        copyBtn.textContent = '複製文字';
 
         function markDone() {
           doneIndices.add(index);
@@ -870,11 +1071,10 @@
         dlBtn.addEventListener('click', () => {
           downloadBlob(outputFileName, new Blob([fullPayload], { type: 'text/plain;charset=utf-8' }));
           markDone();
-          const orig = `下載第 ${idx}/${total} 檔 (.txt)`;
-          dlBtn.textContent = `已下載第 ${idx}/${total} 檔！`;
+          dlBtn.textContent = dlDoneLabel;
           dlBtn.classList.add('copied');
           setTimeout(() => {
-            dlBtn.textContent = orig;
+            dlBtn.textContent = dlDefaultLabel;
             dlBtn.classList.remove('copied');
           }, 1400);
         });
@@ -1023,12 +1223,14 @@
     copyPromptBtn.addEventListener('click', async () => {
       const total = generatedChunks.length;
       if (!total) return;
-      const promptText =
-        `接下來我會分 ${total} 個檔案，逐一上傳同一份「${currentFileName}」的完整程式碼（第 1~${total} 段，每段皆在結構邊界切分且無截斷）。\n` +
-        `在我傳完第 ${total}/${total} 段之前，請先簡短回覆「已收到第 X 段」就好，等全部傳完我們再一起分析與修改。`;
+      const isSingle = total === 1;
+      const promptText = isSingle
+        ? `以下是我要分析與修改的完整「${currentFileName}」程式碼（共 ${lastTotalLines} 行，未經切段）：`
+        : `接下來我會分 ${total} 個檔案，逐一上傳同一份「${currentFileName}」的完整程式碼（第 1~${total} 段，每段皆在結構邊界切分且無截斷）。\n` +
+          `在我傳完第 ${total}/${total} 段之前，請先簡短回覆「已收到第 X 段」就好，等全部傳完我們再一起分析與修改。`;
       const success = await safeCopyText(promptText);
-      const orig = '複製「逐檔上傳」開場指令';
-      copyPromptBtn.textContent = success ? '已複製開場指令！' : '複製失敗';
+      const orig = isSingle ? '複製「單檔上傳」提問指令' : '複製「逐檔上傳」開場指令';
+      copyPromptBtn.textContent = success ? '已複製指令！' : '複製失敗';
       if (success) copyPromptBtn.classList.add('copied');
       setTimeout(() => {
         copyPromptBtn.textContent = orig;
