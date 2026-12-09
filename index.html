@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>程式碼智慧分段切割器 · Neon 32K 專用</title>
+  <title>程式碼智慧分段切割器 · Education Fundamentals 32K 專用</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
@@ -224,6 +224,11 @@
       gap: 8px;
     }
 
+    .action-row-sub {
+      display: flex;
+      justify-content: flex-end;
+    }
+
     .btn-sec {
       padding: 10px 12px;
       border-radius: 14px;
@@ -248,6 +253,18 @@
       border-color: var(--ok);
     }
 
+    .btn-link {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 2px 4px;
+      text-decoration: underline;
+    }
+
     .chunk-list {
       display: flex;
       flex-direction: column;
@@ -263,7 +280,7 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
-      transition: border-color 0.2s, opacity 0.2s, background 0.2s;
+      transition: border-color 0.2s, background 0.2s;
     }
 
     .chunk-card.is-copied {
@@ -356,11 +373,11 @@
   <div class="container">
     <div class="card">
       <h1>程式碼智慧切割器 <span class="badge">Neon 32K 專用</span></h1>
-      <p class="subtitle">依縮排深度與 Token 雙重感知切段，優先在頂層邊界分檔、保留複製進度，並支援單檔 ZIP 打包。</p>
+      <p class="subtitle">依 Education Fundamentals（32K 上下文、單次上限 10 檔）設計，優先在頂層邊界切段並保留複製進度。</p>
 
       <div class="controls">
         <label class="file-btn" for="fileInput">
-          <span>選擇程式碼檔案（HTML / JS / CSS / PY / TXT）</span>
+          <span>選擇 HTML / JS / CSS / PY 檔案</span>
         </label>
         <input type="file" id="fileInput" accept=".html,.htm,.js,.jsx,.ts,.tsx,.css,.scss,.json,.py,.txt,.md,.vue,.svelte,.xml,.yaml,.yml,.sh" />
 
@@ -371,7 +388,7 @@
           </div>
           <div class="limit-box">
             <label for="maxTokens">每段上限 Tokens</label>
-            <input type="number" id="maxTokens" value="4500" min="1000" max="20000" step="500" />
+            <input type="number" id="maxTokens" value="6000" min="1000" max="20000" step="500" />
           </div>
         </div>
       </div>
@@ -387,12 +404,16 @@
         <span id="totalStats" style="font-size:0.85rem;font-weight:700;"></span>
         <div class="pill-group">
           <span id="progressBadge" class="pill progress">已複製 0 / 0</span>
+          <span id="fileCountBadge" class="pill warn" style="display:none;"></span>
           <span id="tokenBadge" class="pill ok"></span>
         </div>
       </div>
       <div class="action-row">
         <button class="btn-sec" id="copyPromptBtn">複製給 Neon 的開場指令</button>
-        <button class="btn-sec" id="downloadZipBtn">打包下載全部 (.zip)</button>
+        <button class="btn-sec" id="downloadAllBtn">一次下載全部 .txt 小檔</button>
+      </div>
+      <div class="action-row-sub">
+        <button class="btn-link" id="downloadZipBtn">瀏覽器擋批次下載？改打包成 .zip</button>
       </div>
     </div>
 
@@ -407,9 +428,11 @@
     const summaryBar = document.getElementById('summaryBar');
     const totalStats = document.getElementById('totalStats');
     const progressBadge = document.getElementById('progressBadge');
+    const fileCountBadge = document.getElementById('fileCountBadge');
     const tokenBadge = document.getElementById('tokenBadge');
     const chunkList = document.getElementById('chunkList');
     const copyPromptBtn = document.getElementById('copyPromptBtn');
+    const downloadAllBtn = document.getElementById('downloadAllBtn');
     const downloadZipBtn = document.getElementById('downloadZipBtn');
 
     let currentSource = '';
@@ -507,17 +530,17 @@
       return level;
     }
 
+    // 拆開斜線避免 HTML 解析器誤判提早閉合 script 標籤
     const SAFE_ENDINGS = new Set([
       '}',
       '};',
       '});',
-      '});',
-      '</style>',
-      '</script>',
-      '</div>',
-      '</section>',
-      '</main>',
-      '</article>',
+      '</' + 'style>',
+      '</' + 'script>',
+      '</' + 'div>',
+      '</' + 'section>',
+      '</' + 'main>',
+      '</' + 'article>',
       '-->'
     ]);
 
@@ -558,7 +581,7 @@
 
     function processSplit() {
       const maxLines = Math.max(100, parseInt(maxLinesInput.value, 10) || 650);
-      const maxTokens = Math.max(1000, parseInt(maxTokensInput.value, 10) || 4500);
+      const maxTokens = Math.max(1000, parseInt(maxTokensInput.value, 10) || 6000);
       const hardLineLimit = maxLines + 120;
       const hardTokenLimit = Math.ceil(maxTokens * 1.25);
 
@@ -606,7 +629,6 @@
           }
 
           if (reachedHardLimit) {
-            // 找不到頂層邊界時，優先回退到軟上限後縮排最淺的次佳邊界
             cutIdx = bestFallbackIdx >= startIdx ? bestFallbackIdx : i;
             break;
           }
@@ -643,9 +665,18 @@
 
     function renderChunks(totalLines) {
       const totalTokens = generatedChunks.reduce((acc, c) => acc + c.tokens, 0);
+      const total = generatedChunks.length;
       summaryBar.style.display = 'flex';
-      totalStats.textContent = `${currentFileName} · 共 ${totalLines} 行 → 切成 ${generatedChunks.length} 段`;
+      totalStats.textContent = `${currentFileName} · 共 ${totalLines} 行 → 切成 ${total} 段`;
       updateProgressBadge();
+
+      // Education Fundamentals 單次對話最多上傳 10 個檔案
+      if (total > 10) {
+        fileCountBadge.style.display = 'inline-block';
+        fileCountBadge.textContent = `超過 10 檔單次上傳上限（建議調高上限或分批）`;
+      } else {
+        fileCountBadge.style.display = 'none';
+      }
 
       if (totalTokens <= 25000) {
         tokenBadge.className = 'pill ok';
@@ -657,7 +688,6 @@
 
       chunkList.innerHTML = '';
       const baseName = currentFileName.replace(/\.[^.]+$/, '');
-      const total = generatedChunks.length;
 
       generatedChunks.forEach((chunk, index) => {
         const idx = index + 1;
@@ -673,7 +703,6 @@
           lines[lines.length - 1] || ''
         ].join('\n');
 
-        // 全面使用 DOM API + textContent 避免檔名造成 XSS
         const card = document.createElement('div');
         card.className = 'chunk-card';
 
@@ -757,11 +786,10 @@
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      // 延遲釋放，避免手機 WebView / iOS Safari 下載失敗
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    // 純原生 JS 無壓縮 ZIP 打包器（STORE 模式，支援 UTF-8 檔名，離線免外掛）
+    // 純原生 JS 無壓縮 ZIP 打包器（備援用）
     const CRC32_TABLE = (() => {
       const table = new Uint32Array(256);
       for (let i = 0; i < 256; i++) {
@@ -806,13 +834,12 @@
         const dataBytes = encoder.encode(file.content);
         const crc = crc32(dataBytes);
 
-        // Local File Header (30 bytes + name)
         const localHeader = new ArrayBuffer(30);
         const lv = new DataView(localHeader);
         lv.setUint32(0, 0x04034b50, true);
         lv.setUint16(4, 20, true);
-        lv.setUint16(6, 0x0800, true); // UTF-8 flag
-        lv.setUint16(8, 0, true);      // STORE (no compression)
+        lv.setUint16(6, 0x0800, true);
+        lv.setUint16(8, 0, true);
         lv.setUint16(10, time, true);
         lv.setUint16(12, dosDate, true);
         lv.setUint32(14, crc, true);
@@ -823,7 +850,6 @@
 
         localParts.push(new Uint8Array(localHeader), nameBytes, dataBytes);
 
-        // Central Directory Header (46 bytes + name)
         const centralHeader = new ArrayBuffer(46);
         const cv = new DataView(centralHeader);
         cv.setUint32(0, 0x02014b50, true);
@@ -850,7 +876,6 @@
 
       const centralSize = centralParts.reduce((sum, p) => sum + p.length, 0);
 
-      // End of Central Directory Record (22 bytes)
       const eocd = new ArrayBuffer(22);
       const ev = new DataView(eocd);
       ev.setUint32(0, 0x06054b50, true);
@@ -881,6 +906,22 @@
         copyPromptBtn.textContent = orig;
         copyPromptBtn.classList.remove('copied');
       }, 1600);
+    });
+
+    downloadAllBtn.addEventListener('click', () => {
+      const total = generatedChunks.length;
+      if (!total) return;
+      const baseName = currentFileName.replace(/\.[^.]+$/, '');
+      generatedChunks.forEach((chunk, index) => {
+        const idx = index + 1;
+        const headerTag = buildHeaderTag(currentFileName, idx, total, chunk.startLine, chunk.endLine);
+        setTimeout(() => {
+          downloadBlob(
+            `${idx} of ${total}_${baseName}.txt`,
+            new Blob([headerTag + chunk.body], { type: 'text/plain;charset=utf-8' })
+          );
+        }, index * 250);
+      });
     });
 
     downloadZipBtn.addEventListener('click', () => {
